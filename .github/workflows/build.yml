@@ -1,0 +1,200 @@
+name: Build Mere Documents APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v3
+        with: { gradle-version: '8.7' }
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/mere/docs
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.mere.docs'
+            compileSdk 34
+            defaultConfig { applicationId 'com.mere.docs'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Mere Documents" android:allowBackup="false"
+                android:theme="@android:style/Theme.Material.Light">
+              <activity android:name=".Main" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <provider android:name=".Files" android:authorities="com.mere.docs.files"
+                  android:exported="false" android:grantUriPermissions="true"/>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/mere/docs/Files.java <<'EOF'
+          package com.mere.docs;
+          import android.content.*;
+          import android.database.*;
+          import android.net.Uri;
+          import android.os.ParcelFileDescriptor;
+          import java.io.*;
+          public class Files extends ContentProvider {
+            File file(Uri u) { return new File(new File(getContext().getFilesDir(), "docs"), new File(u.getLastPathSegment()).getName()); }
+            public boolean onCreate() { return true; }
+            public ParcelFileDescriptor openFile(Uri u, String m) throws FileNotFoundException {
+              return ParcelFileDescriptor.open(file(u), ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+            public String getType(Uri u) {
+              String n = u.getLastPathSegment().toLowerCase();
+              return n.endsWith(".pdf") ? "application/pdf" : n.endsWith(".png") ? "image/png" : "image/jpeg";
+            }
+            public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
+              MatrixCursor c = new MatrixCursor(new String[]{"_display_name", "_size"});
+              c.addRow(new Object[]{file(u).getName(), file(u).length()});
+              return c;
+            }
+            public Uri insert(Uri u, ContentValues v) { return null; }
+            public int delete(Uri u, String s, String[] a) { return 0; }
+            public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+          }
+          EOF
+          cat > app/src/main/java/com/mere/docs/Main.java <<'EOF'
+          package com.mere.docs;
+          import android.app.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.io.*;
+          import java.util.*;
+          import java.util.zip.*;
+          public class Main extends Activity {
+            LinearLayout root; ArrayAdapter<String> list; File dir;
+            boolean unlocked, asking;
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              dir = new File(getFilesDir(), "docs"); dir.mkdirs();
+              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,32,32,32);
+              button("+ Document add karo (Photo / PDF)", v -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
+                startActivityForResult(i, 1);
+              });
+              button("Backup banao", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, "MereDocuments-backup.zip"), 2));
+              button("Backup se wapas lao", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"), 3));
+              ListView lv = new ListView(this);
+              list = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+              lv.setAdapter(list);
+              lv.setOnItemClickListener((p,v,n,id) -> send(list.getItem(n), Intent.ACTION_VIEW));
+              lv.setOnItemLongClickListener((p,v,n,id) -> {
+                String name = list.getItem(n);
+                new AlertDialog.Builder(this).setTitle(name)
+                  .setPositiveButton("Share", (d,w) -> send(name, Intent.ACTION_SEND))
+                  .setNegativeButton("Delete", (d,w) -> new AlertDialog.Builder(this).setMessage("Pakka delete karna hai?")
+                    .setPositiveButton("Haan", (x,y) -> { new File(dir, name).delete(); refresh(); })
+                    .setNegativeButton("Nahi", null).show())
+                  .show();
+                return true;
+              });
+              root.addView(lv);
+              setContentView(root); refresh();
+            }
+            void button(String t, android.view.View.OnClickListener l) {
+              Button x = new Button(this); x.setText(t); x.setOnClickListener(l); root.addView(x);
+            }
+            void refresh() {
+              list.clear(); String[] f = dir.list(); Arrays.sort(f); list.addAll(f);
+            }
+            protected void onResume() {
+              super.onResume();
+              if (unlocked || asking) return;
+              root.setVisibility(4);
+              KeyguardManager k = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+              Intent i = k.createConfirmDeviceCredentialIntent("Mere Documents", "Phone ka lock daalo");
+              if (i == null) { open(); toast("Suraksha ke liye phone mein screen lock lagao"); }
+              else { asking = true; startActivityForResult(i, 9); }
+            }
+            void open() { unlocked = true; root.setVisibility(0); }
+            protected void onStop() { super.onStop(); if (!asking) unlocked = false; }
+            public void startActivityForResult(Intent i, int code) { asking = true; super.startActivityForResult(i, code); }
+            void send(String name, String action) {
+              Uri u = Uri.parse("content://com.mere.docs.files/" + Uri.encode(name));
+              String type = getContentResolver().getType(u);
+              Intent i = new Intent(action);
+              if (action.equals(Intent.ACTION_SEND)) { i.setType(type); i.putExtra(Intent.EXTRA_STREAM, u); i.setClipData(ClipData.newRawUri("", u)); }
+              else i.setDataAndType(u, type);
+              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+              try { startActivity(Intent.createChooser(i, name)); } catch (Exception e) { toast("Kholne wali app nahi mili"); }
+            }
+            protected void onActivityResult(int code, int result, Intent data) {
+              asking = false;
+              if (code == 9) { if (result == RESULT_OK) open(); else finish(); return; }
+              if (result != RESULT_OK || data == null) return;
+              Uri u = data.getData();
+              try {
+                if (code == 1) askName(u);
+                if (code == 2) {
+                  try (ZipOutputStream z = new ZipOutputStream(getContentResolver().openOutputStream(u))) {
+                    for (File f : dir.listFiles()) {
+                      z.putNextEntry(new ZipEntry(f.getName()));
+                      try (InputStream in = new FileInputStream(f)) { copy(in, z); }
+                    }
+                  }
+                  toast("Backup ban gaya");
+                }
+                if (code == 3) {
+                  try (ZipInputStream z = new ZipInputStream(getContentResolver().openInputStream(u))) {
+                    ZipEntry e; int n = 0;
+                    while ((e = z.getNextEntry()) != null) {
+                      try (OutputStream out = new FileOutputStream(free(new File(e.getName()).getName()))) { copy(z, out); }
+                      n++;
+                    }
+                    toast(n + " document wapas aaye");
+                  }
+                  refresh();
+                }
+              } catch (Exception e) { toast("Error: " + e.getMessage()); }
+            }
+            void askName(Uri u) {
+              String t = getContentResolver().getType(u);
+              String ext = "application/pdf".equals(t) ? ".pdf" : "image/png".equals(t) ? ".png" : ".jpg";
+              EditText e = new EditText(this); e.setHint("Jaise: Aadhaar Card");
+              new AlertDialog.Builder(this).setTitle("Document ka naam").setView(e)
+                .setPositiveButton("Save", (d,w) -> {
+                  String n = e.getText().toString().replaceAll("[/\\\\]", "-").trim();
+                  if (n.isEmpty()) n = "Document";
+                  File f = free(n + ext);
+                  try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(f)) { copy(in, out); }
+                  catch (Exception x) { f.delete(); toast("Save nahi hua"); }
+                  refresh();
+                }).setNegativeButton("Cancel", null).show();
+            }
+            File free(String name) {
+              File f = new File(dir, name); int n = 2;
+              while (f.exists()) f = new File(dir, "(" + n++ + ") " + name);
+              return f;
+            }
+            void copy(InputStream in, OutputStream out) throws IOException {
+              byte[] b = new byte[8192]; int n;
+              while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            void toast(String s) { Toast.makeText(this, s, 1).show(); }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MereDocuments-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
