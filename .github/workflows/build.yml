@@ -21,7 +21,7 @@ jobs:
           android {
             namespace 'com.mere.docs'
             compileSdk 34
-            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 5; versionName '5.0' }
+            defaultConfig { applicationId 'com.mere.docs'; minSdk 33; targetSdk 34; versionCode 7; versionName '7.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -119,7 +119,7 @@ jobs:
             LinearLayout root; ArrayAdapter<String> list; File dir;
             boolean unlocked, asking;
             static final int INK = 0xFF0C2340;
-            GridView grid; String filter = "Sab"; View bubble; FrameLayout bar; int tab; float lastX;
+            GridView grid; String filter = "Sab"; Liquid bubble; FrameLayout bar; int tab;
             final HashMap<String, android.graphics.Bitmap> cache = new HashMap<>();
             final ArrayList<TextView> chips = new ArrayList<>();
             Water water;
@@ -178,8 +178,7 @@ jobs:
               grid.setLayoutAnimation(new android.view.animation.LayoutAnimationController(in, 0.12f));
               root.addView(grid, new LinearLayout.LayoutParams(-1,0,1));
               bar = new FrameLayout(this); bar.setBackground(box(0x99FFFFFF, 100));
-              bubble = new View(this); bubble.setBackground(box(0x661668E3, 90));
-              bar.addView(bubble, new FrameLayout.LayoutParams(0,-1));
+              bubble = new Liquid();
               LinearLayout tabs = new LinearLayout(this);
               String[] labels = {"\u2302\nHome", "\uFF0B\nAdd", "\u26E8\nBackup"};
               for (int i = 0; i < 3; i++) {
@@ -190,15 +189,9 @@ jobs:
                 tabs.addView(t, new LinearLayout.LayoutParams(0,-1,1));
               }
               bar.addView(tabs, new FrameLayout.LayoutParams(-1,-1));
+              bar.addView(bubble, new FrameLayout.LayoutParams(-1,-1));
               LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1,180); bp.setMargins(0,24,0,0);
               root.addView(bar, bp);
-              bar.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob) -> {
-                int w = (r - l) / 3;
-                if (w > 0 && bubble.getLayoutParams().width != w) {
-                  bubble.getLayoutParams().width = w;
-                  bubble.post(() -> { bubble.requestLayout(); bubble.setTranslationX(w * tab); });
-                }
-              });
               setContentView(root); refresh();
             }
             TextView text(String s, int size) {
@@ -208,24 +201,20 @@ jobs:
               int[] at = new int[2]; bar.getLocationOnScreen(at);
               float x = e.getRawX() - at[0], w = bar.getWidth() / 3f;
               int a = e.getActionMasked();
-              if (a == 0) { drop(); lastX = x; }
-              else if (a == 2) {
-                float stretch = Math.min(Math.abs(x - lastX) / 120, .35f); lastX = x;
-                bubble.animate().cancel();
-                bubble.setTranslationX(Math.max(0, Math.min(w * 2, x - w / 2)));
-                bubble.setScaleX(1.05f + stretch); bubble.setScaleY(1.05f - stretch / 2);
-              } else if (a == 1) act(Math.max(0, Math.min(2, (int) (x / w))));
-              else if (a == 3) slide(tab);
+              if (a == 0) { drop(); bubble.held = true; bubble.move(bubble.target); }
+              else if (a == 2) bubble.move(Math.max(w / 2, Math.min(w * 2.5f, x)));
+              else if (a == 1) { bubble.held = false; drop(); act(Math.max(0, Math.min(2, (int) (x / w)))); }
+              else if (a == 3) { bubble.held = false; slide(tab); }
               return true;
             }
-            void slide(int k) {
-              tab = k;
-              bubble.animate().translationX(bar.getWidth() / 3f * k).scaleX(1).scaleY(1).setDuration(420)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
-            }
+            void slide(int k) { tab = k; bubble.move(bar.getWidth() / 3f * (k + .5f)); }
             void act(int k) {
               slide(k);
               if (k == 0) { filter = "Sab"; refresh(); return; }
+              bar.postDelayed(() -> menu(k), 450);
+            }
+            void menu(int k) {
+              if (isFinishing() || !unlocked) return;
               String[] items = k == 1 ? new String[]{"Album (photo)", "File manager (photo / PDF)"}
                 : new String[]{"Backup banao", "Backup se wapas lao"};
               AlertDialog d = new AlertDialog.Builder(this).setTitle(k == 1 ? "Kahan se lena hai?" : "Backup")
@@ -233,6 +222,71 @@ jobs:
               d.setOnDismissListener(x -> slide(0));
               d.show();
             }
+            class Liquid extends View {
+              float target, head, tail, vh, vt, lift; boolean held;
+              final android.graphics.Paint p = new android.graphics.Paint(1);
+              Liquid() { super(Main.this); }
+              void move(float x) { target = x; invalidate(); }
+              protected void onSizeChanged(int w, int h, int ow, int oh) { head = tail = target = w / 3f * (tab + .5f); }
+                android.graphics.Bitmap back; android.graphics.RuntimeShader water3d;
+                final String SRC =
+                  "uniform shader bg; uniform float2 a; uniform float2 ra; uniform float2 b; uniform float2 rb; uniform float k;"
+                + "float cap(float2 p, float2 c, float2 r) { float2 q = p - c; q.x = max(abs(q.x) - (r.x - r.y), 0.0); return length(q) - r.y; }"
+                + "float sdf(float2 p) { float d1 = cap(p, a, ra); float d2 = cap(p, b, rb);"
+                + " float h = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0); return mix(d2, d1, h) - k * h * (1.0 - h); }"
+                + "half4 main(float2 p) {"
+                + " float d = sdf(p);"
+                + " if (d > 0.0) { float sh = 0.25 * (1.0 - smoothstep(0.0, 16.0, sdf(p - float2(0.0, 9.0))));"
+                + "   return half4(half3(float3(0.02, 0.15, 0.35) * sh), half(sh)); }"
+                + " float2 n = normalize(float2(sdf(p + float2(1.0, 0.0)) - sdf(p - float2(1.0, 0.0)),"
+                + "   sdf(p + float2(0.0, 1.0)) - sdf(p - float2(0.0, 1.0))) + float2(0.0001));"
+                + " float depth = clamp(-d / ra.y, 0.0, 1.0); float edge = 1.0 - depth;"
+                + " float bend = edge * edge * edge * ra.y * 0.6;"
+                + " float2 q = p - (p - a) * 0.18 * depth - n * bend;"
+                + " float3 col = float3(bg.eval(q - n * bend * 0.12).r, bg.eval(q).g, bg.eval(q + n * bend * 0.12).b);"
+                + " col *= float3(0.95, 0.98, 1.02);"
+                + " float3 N = normalize(float3(n * edge, 0.25 + depth));"
+                + " float3 H = normalize(float3(-0.45, -0.65, 1.3));"
+                + " float spec = pow(max(dot(N, H), 0.0), 60.0);"
+                + " float rim = pow(edge, 4.0);"
+                + " float caustic = pow(max(dot(n, float2(0.35, 0.94)), 0.0), 3.0) * edge * edge;"
+                + " float shade = max(dot(n, float2(-0.35, -0.94)), 0.0) * rim;"
+                + " col = col * (1.0 - 0.28 * shade - 0.12 * rim) + float3(spec * 0.95 + rim * 0.22 + caustic * 0.6);"
+                + " float al = clamp(-d, 0.0, 1.0);"
+                + " return half4(half3(clamp(col, 0.0, 1.0) * al), half(al)); }";
+                protected void onDraw(android.graphics.Canvas c) {
+                  if (getWidth() == 0 || getHeight() == 0) return;
+                  vh = (vh + (target - head) * .20f) * .70f; head += vh;
+                  vt = (vt + (head - tail) * .09f) * .74f; tail += vt;
+                  lift += ((held ? 1 : 0) - lift) * .2f;
+                  float w = getWidth() / 3f, y = getHeight() / 2f;
+                  float st = Math.min(Math.abs(head - tail) / w, 1f), wob = Math.max(-.18f, Math.min(.18f, vh / w));
+                  float rx = w * (.42f + .03f * lift + Math.abs(wob) * .5f);
+                  float ry = y * (.82f + .1f * lift - .28f * st - Math.abs(wob) * .4f);
+                  try {
+                    if (water3d == null) water3d = new android.graphics.RuntimeShader(SRC);
+                    if (back == null || back.getWidth() != getWidth() || back.getHeight() != getHeight())
+                      back = android.graphics.Bitmap.createBitmap(getWidth(), getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas under = new android.graphics.Canvas(back);
+                    under.save(); under.translate(-bar.getLeft(), -bar.getTop()); root.getBackground().draw(under); under.restore();
+                    bar.getBackground().draw(under);
+                    bar.getChildAt(0).draw(under);
+                    water3d.setInputShader("bg", new android.graphics.BitmapShader(back,
+                      android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP));
+                    water3d.setFloatUniform("a", head, y);
+                    water3d.setFloatUniform("ra", rx, ry);
+                    water3d.setFloatUniform("b", tail, y);
+                    water3d.setFloatUniform("rb", rx * (1 - .45f * st), ry * (1 - .3f * st));
+                    water3d.setFloatUniform("k", ry * .9f);
+                    p.setShader(water3d);
+                    c.drawRect(0, 0, getWidth(), getHeight(), p);
+                  } catch (Exception e) {
+                    p.setShader(null); p.setColor(0x441668E3);
+                    c.drawRoundRect(head - rx, y - ry, head + rx, y + ry, ry, ry, p);
+                  }
+                  postInvalidateOnAnimation();
+                }
+              }
             void pick(int w) {
               Intent files = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
               files.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
