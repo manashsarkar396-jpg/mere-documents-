@@ -21,13 +21,13 @@ jobs:
           android {
             namespace 'com.mere.docs'
             compileSdk 34
-            defaultConfig { applicationId 'com.mere.docs'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 2; versionName '2.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <application android:label="Mere Documents" android:allowBackup="false"
-                android:theme="@android:style/Theme.Material.Light">
+                android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".Main" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter>
@@ -83,7 +83,11 @@ jobs:
             public void onCreate(Bundle b) {
               super.onCreate(b);
               dir = new File(getFilesDir(), "docs"); dir.mkdirs();
-              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,32,32,32);
+              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,48,32,32); root.setBackgroundColor(0xFF000000);
+              getWindow().setStatusBarColor(0xFF000000); getWindow().setNavigationBarColor(0xFF000000);
+              TextView head = new TextView(this); head.setText("> MERE DOCUMENTS_\n[ SECURE VAULT ]");
+              head.setTextColor(0xFF00FF66); head.setTextSize(22); head.setTypeface(android.graphics.Typeface.MONOSPACE, 1);
+              head.setPadding(8,8,8,32); root.addView(head);
               button("+ Document add karo (Photo / PDF)", v -> {
                 new AlertDialog.Builder(this).setTitle("Kahan se lena hai?")
                   .setItems(new String[]{"Album (photo)", "File manager (photo / PDF)"}, (d,w) -> {
@@ -102,13 +106,27 @@ jobs:
               button("Backup se wapas lao", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"), 3));
               ListView lv = new ListView(this);
-              list = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+              list = new ArrayAdapter<String>(this, 0) {
+                public android.view.View getView(int n, android.view.View old, android.view.ViewGroup parent) {
+                  String name = getItem(n);
+                  LinearLayout row = new LinearLayout(Main.this); row.setPadding(20,20,20,20); row.setGravity(16);
+                  row.setBackground(box(0xFF07110A, 0xFF00FF66));
+                  ImageView img = new ImageView(Main.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  img.setImageBitmap(thumb(new File(dir, name)));
+                  row.addView(img, new LinearLayout.LayoutParams(180,180));
+                  TextView t = new TextView(Main.this); t.setText(name); t.setTextColor(0xFF00FF66);
+                  t.setTypeface(android.graphics.Typeface.MONOSPACE); t.setPadding(28,0,0,0); row.addView(t);
+                  return row;
+                }
+              };
+              lv.setDivider(null); lv.setDividerHeight(20);
               lv.setAdapter(list);
               lv.setOnItemClickListener((p,v,n,id) -> send(list.getItem(n), Intent.ACTION_VIEW));
               lv.setOnItemLongClickListener((p,v,n,id) -> {
                 String name = list.getItem(n);
                 new AlertDialog.Builder(this).setTitle(name)
                   .setPositiveButton("Share", (d,w) -> send(name, Intent.ACTION_SEND))
+                  .setNeutralButton("Download", (d,w) -> download(name))
                   .setNegativeButton("Delete", (d,w) -> new AlertDialog.Builder(this).setMessage("Pakka delete karna hai?")
                     .setPositiveButton("Haan", (x,y) -> { new File(dir, name).delete(); refresh(); })
                     .setNegativeButton("Nahi", null).show())
@@ -119,7 +137,39 @@ jobs:
               setContentView(root); refresh();
             }
             void button(String t, android.view.View.OnClickListener l) {
-              Button x = new Button(this); x.setText(t); x.setOnClickListener(l); root.addView(x);
+              Button x = new Button(this); x.setText(t); x.setOnClickListener(l);
+              x.setTextColor(0xFFFFFFFF); x.setTypeface(android.graphics.Typeface.MONOSPACE, 1);
+              x.setBackground(box(0xFF8B0000, 0xFFFF1A1A)); x.setStateListAnimator(null);
+              LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2); p.setMargins(0,0,0,24);
+              root.addView(x, p);
+            }
+            android.graphics.drawable.GradientDrawable box(int fill, int line) {
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+              g.setColor(fill); g.setStroke(3, line); g.setCornerRadius(24); return g;
+            }
+            android.graphics.Bitmap thumb(File f) {
+              try {
+                if (f.getName().endsWith(".pdf")) {
+                  try (android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(f, 0x10000000);
+                       android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(fd);
+                       android.graphics.pdf.PdfRenderer.Page pg = r.openPage(0)) {
+                    android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(180, 180, android.graphics.Bitmap.Config.ARGB_8888);
+                    bm.eraseColor(-1); pg.render(bm, null, null, 1); return bm;
+                  }
+                }
+                return android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(f), (d, info, src) ->
+                  d.setTargetSampleSize(Math.max(1, Math.min(info.getSize().getWidth(), info.getSize().getHeight()) / 180)));
+              } catch (Exception e) { return null; }
+            }
+            void download(String name) {
+              ContentValues v = new ContentValues();
+              v.put("_display_name", name);
+              v.put("mime_type", getContentResolver().getType(Uri.parse("content://com.mere.docs.files/" + Uri.encode(name))));
+              try {
+                Uri u = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                try (InputStream in = new FileInputStream(new File(dir, name)); OutputStream out = getContentResolver().openOutputStream(u)) { copy(in, out); }
+                toast("Downloads folder mein save ho gaya");
+              } catch (Exception e) { toast("Download nahi hua"); }
             }
             void refresh() {
               list.clear(); String[] f = dir.list(); Arrays.sort(f); list.addAll(f);
