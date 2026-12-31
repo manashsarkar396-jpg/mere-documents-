@@ -85,9 +85,16 @@ jobs:
               dir = new File(getFilesDir(), "docs"); dir.mkdirs();
               root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,32,32,32);
               button("+ Document add karo (Photo / PDF)", v -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
-                startActivityForResult(i, 1);
+                new AlertDialog.Builder(this).setTitle("Kahan se lena hai?")
+                  .setItems(new String[]{"Album (photo)", "File manager (photo / PDF)"}, (d,w) -> {
+                    Intent files = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                    files.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
+                    Intent i = w == 0
+                      ? new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                      : Intent.createChooser(files, "App chuno");
+                    try { startActivityForResult(i, 1); }
+                    catch (Exception e) { asking = false; toast("Koi app nahi mili"); }
+                  }).show();
               });
               button("Backup banao", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
@@ -168,8 +175,8 @@ jobs:
               } catch (Exception e) { toast("Error: " + e.getMessage()); }
             }
             void askName(Uri u) {
-              String t = getContentResolver().getType(u);
-              String ext = "application/pdf".equals(t) ? ".pdf" : "image/png".equals(t) ? ".png" : ".jpg";
+              String ext = ext(u);
+              if (ext == null) { toast("Sirf JPG, PNG ya PDF chuno"); return; }
               EditText e = new EditText(this); e.setHint("Jaise: Aadhaar Card");
               new AlertDialog.Builder(this).setTitle("Document ka naam").setView(e)
                 .setPositiveButton("Save", (d,w) -> {
@@ -180,6 +187,16 @@ jobs:
                   catch (Exception x) { f.delete(); toast("Save nahi hua"); }
                   refresh();
                 }).setNegativeButton("Cancel", null).show();
+            }
+            String ext(Uri u) {
+              try (InputStream in = getContentResolver().openInputStream(u)) {
+                byte[] h = new byte[4];
+                new DataInputStream(in).readFully(h);
+                if (h[0] == '%' && h[1] == 'P' && h[2] == 'D' && h[3] == 'F') return ".pdf";
+                if (h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return ".png";
+                if ((h[0] & 255) == 255 && (h[1] & 255) == 216) return ".jpg";
+              } catch (Exception x) { return null; }
+              return null;
             }
             File free(String name) {
               File f = new File(dir, name); int n = 2;
