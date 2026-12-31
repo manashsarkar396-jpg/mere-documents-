@@ -21,13 +21,13 @@ jobs:
           android {
             namespace 'com.mere.docs'
             compileSdk 34
-            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 3; versionName '3.0' }
+            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 4; versionName '4.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <application android:label="Mere Documents" android:icon="@drawable/icon" android:allowBackup="false"
-                android:theme="@android:style/Theme.Material.NoActionBar">
+                android:theme="@style/Glass">
               <activity android:name=".Main" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter>
@@ -58,6 +58,24 @@ jobs:
           <background android:drawable="@android:color/black"/>
           <foreground android:drawable="@drawable/shield"/>
           </adaptive-icon>
+          EOF
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+          <style name="Glass" parent="@android:style/Theme.Material.NoActionBar">
+          <item name="android:alertDialogTheme">@style/Sheet</item>
+          <item name="android:colorAccent">#7FE7FF</item>
+          </style>
+          <style name="Sheet" parent="@android:style/Theme.Material.Dialog.Alert">
+          <item name="android:windowBackground">@drawable/sheet</item>
+          <item name="android:colorAccent">#7FE7FF</item>
+          </style>
+          </resources>
+          EOF
+          cat > app/src/main/res/drawable/sheet.xml <<'EOF'
+          <inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="16dp">
+          <shape><solid android:color="#F0143350"/><corners android:radius="32dp"/><stroke android:width="1dp" android:color="#88FFFFFF"/></shape>
+          </inset>
           EOF
           cat > app/src/main/java/com/mere/docs/Files.java <<'EOF'
           package com.mere.docs;
@@ -102,10 +120,10 @@ jobs:
             public void onCreate(Bundle b) {
               super.onCreate(b);
               dir = new File(getFilesDir(), "docs"); dir.mkdirs();
-              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,48,32,32); root.setBackgroundColor(0xFF000000);
-              getWindow().setStatusBarColor(0xFF000000); getWindow().setNavigationBarColor(0xFF000000);
-              TextView head = new TextView(this); head.setText("> MERE DOCUMENTS_\n[ SECURE VAULT ]");
-              head.setTextColor(0xFF00FF66); head.setTextSize(22); head.setTypeface(android.graphics.Typeface.MONOSPACE, 1);
+              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,48,32,32); water = new Water(); root.setBackground(water);
+              getWindow().setStatusBarColor(0xFF06182E); getWindow().setNavigationBarColor(0xFF020A18);
+              TextView head = new TextView(this); head.setText("Mere Documents");
+              head.setTextColor(-1); head.setTextSize(32); head.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
               head.setPadding(8,8,8,32); root.addView(head);
               button("+ Document add karo (Photo / PDF)", v -> {
                 new AlertDialog.Builder(this).setTitle("Kahan se lena hai?")
@@ -129,20 +147,26 @@ jobs:
                 public android.view.View getView(int n, android.view.View old, android.view.ViewGroup parent) {
                   String name = getItem(n);
                   LinearLayout row = new LinearLayout(Main.this); row.setPadding(20,20,20,20); row.setGravity(16);
-                  row.setBackground(box(0xFF07110A, 0xFF00FF66));
+                  row.setBackground(box());
                   ImageView img = new ImageView(Main.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP);
                   img.setImageBitmap(thumb(new File(dir, name)));
+                  img.setClipToOutline(true); img.setBackground(box());
                   row.addView(img, new LinearLayout.LayoutParams(180,180));
-                  TextView t = new TextView(Main.this); t.setText(name); t.setTextColor(0xFF00FF66);
-                  t.setTypeface(android.graphics.Typeface.MONOSPACE); t.setPadding(28,0,0,0); row.addView(t);
+                  TextView t = new TextView(Main.this); t.setText(name); t.setTextColor(-1); t.setTextSize(17);
+                  t.setPadding(28,0,0,0); row.addView(t);
                   return row;
                 }
               };
-              lv.setDivider(null); lv.setDividerHeight(20);
+              lv.setDivider(null); lv.setDividerHeight(24); lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+              android.view.animation.AnimationSet in = new android.view.animation.AnimationSet(true);
+              in.addAnimation(new android.view.animation.AlphaAnimation(0, 1));
+              in.addAnimation(new android.view.animation.TranslateAnimation(0, 0, 120, 0));
+              in.setDuration(420); in.setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+              lv.setLayoutAnimation(new android.view.animation.LayoutAnimationController(in, 0.15f));
               lv.setAdapter(list);
-              lv.setOnItemClickListener((p,v,n,id) -> send(list.getItem(n), Intent.ACTION_VIEW));
+              lv.setOnItemClickListener((p,v,n,id) -> { drop(); bounce(v); send(list.getItem(n), Intent.ACTION_VIEW); });
               lv.setOnItemLongClickListener((p,v,n,id) -> {
-                String name = list.getItem(n);
+                String name = list.getItem(n); drop(); bounce(v);
                 new AlertDialog.Builder(this).setTitle(name)
                   .setPositiveButton("Share", (d,w) -> send(name, Intent.ACTION_SEND))
                   .setNeutralButton("Download", (d,w) -> download(name))
@@ -157,14 +181,66 @@ jobs:
             }
             void button(String t, android.view.View.OnClickListener l) {
               Button x = new Button(this); x.setText(t); x.setOnClickListener(l);
-              x.setTextColor(0xFFFFFFFF); x.setTypeface(android.graphics.Typeface.MONOSPACE, 1);
-              x.setBackground(box(0xFF8B0000, 0xFFFF1A1A)); x.setStateListAnimator(null);
+              x.setTextColor(-1); x.setAllCaps(false); x.setTextSize(17); x.setPadding(32,40,32,40);
+              x.setOnTouchListener((v,e) -> {
+                int a = e.getAction();
+                if (a == 0) { drop(); v.animate().scaleX(.94f).scaleY(.94f).setDuration(100).start(); }
+                else if (a == 1 || a == 3) spring(v);
+                return false;
+              });
+              x.setBackground(box()); x.setStateListAnimator(null);
               LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2); p.setMargins(0,0,0,24);
               root.addView(x, p);
             }
-            android.graphics.drawable.GradientDrawable box(int fill, int line) {
-              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-              g.setColor(fill); g.setStroke(3, line); g.setCornerRadius(24); return g;
+            Water water;
+            android.graphics.drawable.GradientDrawable box() {
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0x55FFFFFF, 0x18FFFFFF, 0x30A0E8FF});
+              g.setStroke(2, 0x77FFFFFF); g.setCornerRadius(56); return g;
+            }
+            void spring(android.view.View v) {
+              v.animate().scaleX(1).scaleY(1).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator(4)).start();
+            }
+            void bounce(android.view.View v) { v.setScaleX(.94f); v.setScaleY(.94f); spring(v); }
+            android.media.AudioTrack sound;
+            void drop() {
+              if (sound == null) {
+                short[] d = new short[4410]; double ph = 0;
+                for (int i = 0; i < d.length; i++) {
+                  double k = i / (double) d.length;
+                  ph += 2 * Math.PI * (500 + 900 * k) / 44100;
+                  d[i] = (short) (Math.sin(ph) * 7000 * Math.sin(Math.PI * Math.min(1, k * 8) / 2) * Math.pow(1 - k, 3));
+                }
+                sound = new android.media.AudioTrack.Builder()
+                  .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(13).build())
+                  .setAudioFormat(new android.media.AudioFormat.Builder().setEncoding(2).setSampleRate(44100).setChannelMask(4).build())
+                  .setTransferMode(0).setBufferSizeInBytes(d.length * 2).build();
+                sound.write(d, 0, d.length);
+              }
+              sound.stop(); sound.setPlaybackHeadPosition(0); sound.play();
+            }
+            class Water extends android.graphics.drawable.Drawable {
+              android.graphics.Paint p = new android.graphics.Paint(1);
+              android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0, 6.2832f);
+              Water() {
+                run.setDuration(9000); run.setRepeatCount(-1);
+                run.setInterpolator(new android.view.animation.LinearInterpolator());
+                run.addUpdateListener(a -> invalidateSelf()); run.start();
+              }
+              public void draw(android.graphics.Canvas c) {
+                float w = getBounds().width(), h = getBounds().height(), t = (float) run.getAnimatedValue();
+                p.setShader(new android.graphics.LinearGradient(0, 0, 0, h, 0xFF06182E, 0xFF020A18, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                int[] col = {0x9900C6FF, 0x777B5CFF, 0x6600FFC8};
+                for (int i = 0; i < 3; i++) {
+                  float x = w * (.5f + .4f * (float) Math.sin(t + i * 2)), y = h * (.2f + .3f * i + .08f * (float) Math.cos(t + i));
+                  p.setShader(new android.graphics.RadialGradient(x, y, w * .7f, col[i], 0, android.graphics.Shader.TileMode.CLAMP));
+                  c.drawCircle(x, y, w * .7f, p);
+                }
+              }
+              public void setAlpha(int a) {}
+              public void setColorFilter(android.graphics.ColorFilter f) {}
+              public int getOpacity() { return -1; }
             }
             android.graphics.Bitmap thumb(File f) {
               try {
@@ -192,9 +268,10 @@ jobs:
             }
             void refresh() {
               list.clear(); String[] f = dir.list(); Arrays.sort(f); list.addAll(f);
+              for (int i = 0; i < root.getChildCount(); i++) if (root.getChildAt(i) instanceof ListView) ((ListView) root.getChildAt(i)).scheduleLayoutAnimation();
             }
             protected void onResume() {
-              super.onResume();
+              super.onResume(); water.run.resume();
               if (unlocked || asking) return;
               root.setVisibility(4);
               KeyguardManager k = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
@@ -203,7 +280,7 @@ jobs:
               else { asking = true; startActivityForResult(i, 9); }
             }
             void open() { unlocked = true; root.setVisibility(0); }
-            protected void onStop() { super.onStop(); if (!asking) unlocked = false; }
+            protected void onStop() { super.onStop(); water.run.pause(); if (!asking) unlocked = false; }
             public void startActivityForResult(Intent i, int code) { asking = true; super.startActivityForResult(i, code); }
             void send(String name, String action) {
               Uri u = Uri.parse("content://com.mere.docs.files/" + Uri.encode(name));
