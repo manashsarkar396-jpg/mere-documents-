@@ -21,7 +21,7 @@ jobs:
           android {
             namespace 'com.mere.docs'
             compileSdk 34
-            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 4; versionName '4.0' }
+            defaultConfig { applicationId 'com.mere.docs'; minSdk 29; targetSdk 34; versionCode 5; versionName '5.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -62,19 +62,19 @@ jobs:
           mkdir -p app/src/main/res/values
           cat > app/src/main/res/values/styles.xml <<'EOF'
           <resources>
-          <style name="Glass" parent="@android:style/Theme.Material.NoActionBar">
+          <style name="Glass" parent="@android:style/Theme.Material.Light.NoActionBar">
           <item name="android:alertDialogTheme">@style/Sheet</item>
-          <item name="android:colorAccent">#7FE7FF</item>
+          <item name="android:colorAccent">#1668E3</item>
           </style>
-          <style name="Sheet" parent="@android:style/Theme.Material.Dialog.Alert">
+          <style name="Sheet" parent="@android:style/Theme.Material.Light.Dialog.Alert">
           <item name="android:windowBackground">@drawable/sheet</item>
-          <item name="android:colorAccent">#7FE7FF</item>
+          <item name="android:colorAccent">#1668E3</item>
           </style>
           </resources>
           EOF
           cat > app/src/main/res/drawable/sheet.xml <<'EOF'
           <inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="16dp">
-          <shape><solid android:color="#F0143350"/><corners android:radius="32dp"/><stroke android:width="1dp" android:color="#88FFFFFF"/></shape>
+          <shape><solid android:color="#F5EEF5FD"/><corners android:radius="32dp"/><stroke android:width="1dp" android:color="#88FFFFFF"/></shape>
           </inset>
           EOF
           cat > app/src/main/java/com/mere/docs/Files.java <<'EOF'
@@ -110,6 +110,7 @@ jobs:
           import android.content.*;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.view.*;
           import android.widget.*;
           import java.io.*;
           import java.util.*;
@@ -117,91 +118,142 @@ jobs:
           public class Main extends Activity {
             LinearLayout root; ArrayAdapter<String> list; File dir;
             boolean unlocked, asking;
+            static final int INK = 0xFF0C2340;
+            GridView grid; String filter = "Sab"; View bubble; FrameLayout bar; int tab; float lastX;
+            final HashMap<String, android.graphics.Bitmap> cache = new HashMap<>();
+            final ArrayList<TextView> chips = new ArrayList<>();
+            Water water;
             public void onCreate(Bundle b) {
               super.onCreate(b);
               dir = new File(getFilesDir(), "docs"); dir.mkdirs();
-              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(32,48,32,32); water = new Water(); root.setBackground(water);
-              getWindow().setStatusBarColor(0xFF06182E); getWindow().setNavigationBarColor(0xFF020A18);
-              TextView head = new TextView(this); head.setText("Mere Documents");
-              head.setTextColor(-1); head.setTextSize(32); head.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
-              head.setPadding(8,8,8,32); root.addView(head);
-              button("+ Document add karo (Photo / PDF)", v -> {
-                new AlertDialog.Builder(this).setTitle("Kahan se lena hai?")
-                  .setItems(new String[]{"Album (photo)", "File manager (photo / PDF)"}, (d,w) -> {
-                    Intent files = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                    files.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
-                    Intent i = w == 0
-                      ? new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                      : Intent.createChooser(files, "App chuno");
-                    try { startActivityForResult(i, 1); }
-                    catch (Exception e) { asking = false; toast("Koi app nahi mili"); }
-                  }).show();
-              });
-              button("Backup banao", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                .putExtra(Intent.EXTRA_TITLE, "MereDocuments-backup.zip"), 2));
-              button("Backup se wapas lao", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"), 3));
-              ListView lv = new ListView(this);
+              root = new LinearLayout(this); root.setOrientation(1); root.setPadding(40,48,40,32);
+              water = new Water(); root.setBackground(water);
+              getWindow().setStatusBarColor(0xFFDCEBFA); getWindow().setNavigationBarColor(0xFFDCEBFA);
+              getWindow().getDecorView().setSystemUiVisibility(8192 | 16);
+              root.addView(text("Namaste", 15));
+              TextView head = text("Aapke documents", 30); head.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+              root.addView(head);
+              LinearLayout row = new LinearLayout(this); row.setPadding(0,32,0,32);
+              for (String name : new String[]{"Sab","Photo","PDF"}) {
+                TextView c = text(name, 15); c.setPadding(52,22,52,22);
+                c.setOnClickListener(v -> { drop(); bounce(v); filter = name; refresh(); });
+                chips.add(c);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2); p.setMargins(0,0,24,0); row.addView(c, p);
+              }
+              root.addView(row);
+              grid = new GridView(this); grid.setNumColumns(2); grid.setHorizontalSpacing(28); grid.setVerticalSpacing(28);
+              grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
               list = new ArrayAdapter<String>(this, 0) {
-                public android.view.View getView(int n, android.view.View old, android.view.ViewGroup parent) {
+                public View getView(int n, View old, ViewGroup parent) {
                   String name = getItem(n);
-                  LinearLayout row = new LinearLayout(Main.this); row.setPadding(20,20,20,20); row.setGravity(16);
-                  row.setBackground(box());
+                  LinearLayout card = new LinearLayout(Main.this); card.setOrientation(1); card.setPadding(24,24,24,24);
+                  card.setBackground(box(0x99FFFFFF, 56));
                   ImageView img = new ImageView(Main.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                  img.setImageBitmap(thumb(new File(dir, name)));
-                  img.setClipToOutline(true); img.setBackground(box());
-                  row.addView(img, new LinearLayout.LayoutParams(180,180));
-                  TextView t = new TextView(Main.this); t.setText(name); t.setTextColor(-1); t.setTextSize(17);
-                  t.setPadding(28,0,0,0); row.addView(t);
-                  return row;
+                  img.setBackground(box(0x99FFFFFF, 40)); img.setClipToOutline(true);
+                  if (!cache.containsKey(name)) cache.put(name, thumb(new File(dir, name)));
+                  img.setImageBitmap(cache.get(name));
+                  card.addView(img, new LinearLayout.LayoutParams(-1,260));
+                  TextView t = text(name.substring(0, name.lastIndexOf('.')), 15); t.setSingleLine(); t.setPadding(4,20,4,0);
+                  card.addView(t);
+                  return card;
                 }
               };
-              lv.setDivider(null); lv.setDividerHeight(24); lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
-              android.view.animation.AnimationSet in = new android.view.animation.AnimationSet(true);
-              in.addAnimation(new android.view.animation.AlphaAnimation(0, 1));
-              in.addAnimation(new android.view.animation.TranslateAnimation(0, 0, 120, 0));
-              in.setDuration(420); in.setInterpolator(new android.view.animation.DecelerateInterpolator(2));
-              lv.setLayoutAnimation(new android.view.animation.LayoutAnimationController(in, 0.15f));
-              lv.setAdapter(list);
-              lv.setOnItemClickListener((p,v,n,id) -> { drop(); bounce(v); send(list.getItem(n), Intent.ACTION_VIEW); });
-              lv.setOnItemLongClickListener((p,v,n,id) -> {
+              grid.setAdapter(list);
+              grid.setOnItemClickListener((p,v,n,id) -> { drop(); bounce(v); send(list.getItem(n), Intent.ACTION_VIEW); });
+              grid.setOnItemLongClickListener((p,v,n,id) -> {
                 String name = list.getItem(n); drop(); bounce(v);
                 new AlertDialog.Builder(this).setTitle(name)
                   .setPositiveButton("Share", (d,w) -> send(name, Intent.ACTION_SEND))
                   .setNeutralButton("Download", (d,w) -> download(name))
                   .setNegativeButton("Delete", (d,w) -> new AlertDialog.Builder(this).setMessage("Pakka delete karna hai?")
-                    .setPositiveButton("Haan", (x,y) -> { new File(dir, name).delete(); refresh(); })
+                    .setPositiveButton("Haan", (x,y) -> { new File(dir, name).delete(); cache.remove(name); refresh(); })
                     .setNegativeButton("Nahi", null).show())
                   .show();
                 return true;
               });
-              root.addView(lv);
+              android.view.animation.AnimationSet in = new android.view.animation.AnimationSet(true);
+              in.addAnimation(new android.view.animation.AlphaAnimation(0, 1));
+              in.addAnimation(new android.view.animation.TranslateAnimation(0, 0, 120, 0));
+              in.setDuration(420); in.setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+              grid.setLayoutAnimation(new android.view.animation.LayoutAnimationController(in, 0.12f));
+              root.addView(grid, new LinearLayout.LayoutParams(-1,0,1));
+              bar = new FrameLayout(this); bar.setBackground(box(0x99FFFFFF, 100));
+              bubble = new View(this); bubble.setBackground(box(0x661668E3, 90));
+              bar.addView(bubble, new FrameLayout.LayoutParams(0,-1));
+              LinearLayout tabs = new LinearLayout(this);
+              String[] labels = {"\u2302\nHome", "\uFF0B\nAdd", "\u26E8\nBackup"};
+              for (int i = 0; i < 3; i++) {
+                final int k = i;
+                TextView t = text(labels[i], 14); t.setGravity(17);
+                t.setOnClickListener(v -> act(k));
+                t.setOnTouchListener((v,e) -> drag(e));
+                tabs.addView(t, new LinearLayout.LayoutParams(0,-1,1));
+              }
+              bar.addView(tabs, new FrameLayout.LayoutParams(-1,-1));
+              LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1,180); bp.setMargins(0,24,0,0);
+              root.addView(bar, bp);
+              bar.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob) -> {
+                int w = (r - l) / 3;
+                if (w > 0 && bubble.getLayoutParams().width != w) {
+                  bubble.getLayoutParams().width = w;
+                  bubble.post(() -> { bubble.requestLayout(); bubble.setTranslationX(w * tab); });
+                }
+              });
               setContentView(root); refresh();
             }
-            void button(String t, android.view.View.OnClickListener l) {
-              Button x = new Button(this); x.setText(t); x.setOnClickListener(l);
-              x.setTextColor(-1); x.setAllCaps(false); x.setTextSize(17); x.setPadding(32,40,32,40);
-              x.setOnTouchListener((v,e) -> {
-                int a = e.getAction();
-                if (a == 0) { drop(); v.animate().scaleX(.94f).scaleY(.94f).setDuration(100).start(); }
-                else if (a == 1 || a == 3) spring(v);
-                return false;
-              });
-              x.setBackground(box()); x.setStateListAnimator(null);
-              LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2); p.setMargins(0,0,0,24);
-              root.addView(x, p);
+            TextView text(String s, int size) {
+              TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(INK); return t;
             }
-            Water water;
-            android.graphics.drawable.GradientDrawable box() {
-              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0x55FFFFFF, 0x18FFFFFF, 0x30A0E8FF});
-              g.setStroke(2, 0x77FFFFFF); g.setCornerRadius(56); return g;
+            boolean drag(MotionEvent e) {
+              int[] at = new int[2]; bar.getLocationOnScreen(at);
+              float x = e.getRawX() - at[0], w = bar.getWidth() / 3f;
+              int a = e.getActionMasked();
+              if (a == 0) { drop(); lastX = x; }
+              else if (a == 2) {
+                float stretch = Math.min(Math.abs(x - lastX) / 120, .35f); lastX = x;
+                bubble.animate().cancel();
+                bubble.setTranslationX(Math.max(0, Math.min(w * 2, x - w / 2)));
+                bubble.setScaleX(1.05f + stretch); bubble.setScaleY(1.05f - stretch / 2);
+              } else if (a == 1) act(Math.max(0, Math.min(2, (int) (x / w))));
+              else if (a == 3) slide(tab);
+              return true;
             }
-            void spring(android.view.View v) {
+            void slide(int k) {
+              tab = k;
+              bubble.animate().translationX(bar.getWidth() / 3f * k).scaleX(1).scaleY(1).setDuration(420)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
+            }
+            void act(int k) {
+              slide(k);
+              if (k == 0) { filter = "Sab"; refresh(); return; }
+              String[] items = k == 1 ? new String[]{"Album (photo)", "File manager (photo / PDF)"}
+                : new String[]{"Backup banao", "Backup se wapas lao"};
+              AlertDialog d = new AlertDialog.Builder(this).setTitle(k == 1 ? "Kahan se lena hai?" : "Backup")
+                .setItems(items, (x,w) -> { if (k == 1) pick(w); else backup(w); }).create();
+              d.setOnDismissListener(x -> slide(0));
+              d.show();
+            }
+            void pick(int w) {
+              Intent files = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+              files.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","application/pdf"});
+              Intent i = w == 0 ? new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                : Intent.createChooser(files, "App chuno");
+              try { startActivityForResult(i, 1); } catch (Exception e) { asking = false; toast("Koi app nahi mili"); }
+            }
+            void backup(int w) {
+              Intent i = new Intent(w == 0 ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");
+              if (w == 0) i.putExtra(Intent.EXTRA_TITLE, "MereDocuments-backup.zip");
+              startActivityForResult(i, w == 0 ? 2 : 3);
+            }
+            android.graphics.drawable.GradientDrawable box(int fill, int radius) {
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+              g.setColor(fill); g.setStroke(3, 0xFFFFFFFF); g.setCornerRadius(radius); return g;
+            }
+            void spring(View v) {
               v.animate().scaleX(1).scaleY(1).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator(4)).start();
             }
-            void bounce(android.view.View v) { v.setScaleX(.94f); v.setScaleY(.94f); spring(v); }
+            void bounce(View v) { v.setScaleX(.94f); v.setScaleY(.94f); spring(v); }
             android.media.AudioTrack sound;
             void drop() {
               if (sound == null) {
@@ -229,9 +281,9 @@ jobs:
               }
               public void draw(android.graphics.Canvas c) {
                 float w = getBounds().width(), h = getBounds().height(), t = (float) run.getAnimatedValue();
-                p.setShader(new android.graphics.LinearGradient(0, 0, 0, h, 0xFF06182E, 0xFF020A18, android.graphics.Shader.TileMode.CLAMP));
+                p.setShader(null); p.setColor(0xFFDCEBFA);
                 c.drawRect(0, 0, w, h, p);
-                int[] col = {0x9900C6FF, 0x777B5CFF, 0x6600FFC8};
+                int[] col = {0xAA7CC4FF, 0x99B79CFF, 0x997FE3C8};
                 for (int i = 0; i < 3; i++) {
                   float x = w * (.5f + .4f * (float) Math.sin(t + i * 2)), y = h * (.2f + .3f * i + .08f * (float) Math.cos(t + i));
                   p.setShader(new android.graphics.RadialGradient(x, y, w * .7f, col[i], 0, android.graphics.Shader.TileMode.CLAMP));
@@ -267,8 +319,15 @@ jobs:
               } catch (Exception e) { toast("Download nahi hua"); }
             }
             void refresh() {
-              list.clear(); String[] f = dir.list(); Arrays.sort(f); list.addAll(f);
-              for (int i = 0; i < root.getChildCount(); i++) if (root.getChildAt(i) instanceof ListView) ((ListView) root.getChildAt(i)).scheduleLayoutAnimation();
+              list.clear();
+              String[] f = dir.list(); Arrays.sort(f);
+              for (String n : f)
+                if (filter.equals("Sab") || n.endsWith(".pdf") == filter.equals("PDF")) list.add(n);
+              for (TextView c : chips) {
+                boolean on = c.getText().toString().equals(filter);
+                c.setBackground(box(on ? INK : 0x99FFFFFF, 80)); c.setTextColor(on ? -1 : INK);
+              }
+              grid.scheduleLayoutAnimation();
             }
             protected void onResume() {
               super.onResume(); water.run.resume();
@@ -308,6 +367,7 @@ jobs:
                   toast("Backup ban gaya");
                 }
                 if (code == 3) {
+                  cache.clear();
                   try (ZipInputStream z = new ZipInputStream(getContentResolver().openInputStream(u))) {
                     ZipEntry e; int n = 0;
                     while ((e = z.getNextEntry()) != null) {
